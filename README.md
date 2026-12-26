@@ -1,4 +1,4 @@
-# NextOps Dashboard CI/CD
+# 🚀 NextOps: Zero-to-Cloud Industrial Dashboard & DevSecOps Pipeline
 
 End-to-end Infrastructure as Code (IaC), CI/CD pipelines, and frontend application for deploying the **NextOps Dashboard** on **Microsoft Azure**.
 
