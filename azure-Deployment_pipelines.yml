@@ -1,0 +1,109 @@
+
+trigger: none
+
+pool: New Self Hosted Agent
+
+# ==========================================
+# STAGE 1: Build & Publish React App
+# ==========================================
+stages:
+  - stage: Build
+    displayName: Build Stage
+    jobs:
+      - job: Installnodejs
+        steps:
+        - task: UseNode@1
+          displayName: Install Nodejs
+          inputs:
+            versionSource: 'spec'
+            version: '22.x'
+        - task: Npm@1
+          displayName: Install npm
+          inputs:
+            command: 'install'
+            workingDir: '$(System.DefaultWorkingDirectory)/nextops-dashboard'
+        - task: Npm@1
+          displayName: npm run build
+          inputs:
+            command: 'custom'
+            workingDir: '$(System.DefaultWorkingDirectory)/nextops-dashboard'
+            customCommand: 'run build'
+        - task: PublishBuildArtifacts@1
+          displayName: Publish Artifacts
+          inputs:
+            PathtoPublish: '$(System.DefaultWorkingDirectory)/nextops-dashboard/dist'
+            ArtifactName: 'drop'
+            publishLocation: 'Container'
+
+
+# ==========================================
+# STAGE 2: Download Artifacts
+# ==========================================
+  - stage: publishartifacts
+    dependsOn: Build
+    displayName: Artifacts Download
+    jobs:
+    - deployment: DeploytoDevStage
+      environment: myapp-dev
+      strategy:
+        runOnce:
+          deploy:
+            steps:
+
+            # Download Artifacts
+            - task: DownloadPipelineArtifact@2
+              displayName: Download Artifacts
+              inputs:
+                buildType: 'current'
+                artifactName: 'drop'
+                targetPath: '$(Pipeline.Workspace)/drop'
+
+            # Check and Install Nginx
+            - task: SSH@0
+              displayName: Install nginx
+              inputs:
+                sshEndpoint: 'vm-myapp-dev1'
+                runOptions: 'inline'
+                inline: |
+                  set -e
+                  sudo apt-get update
+                  sudo apt-get install -y nginx
+                  sudo chown -R vm-myapp-dev1:vm-myapp-dev1 /var/www/html
+                failOnStdErr: false
+                readyTimeout: '20000'
+
+            # Copy Artifacts
+            - task: CopyFilesOverSSH@0
+              displayName: Copy Artifacts
+              inputs:
+                sshEndpoint: 'vm-myapp-dev1'
+                sourceFolder: '$(Pipeline.Workspace)/drop'
+                contents: '**'
+                targetFolder: '/var/www/html'
+                cleanTargetFolder: true
+                readyTimeout: '20000'
+
+            # Verify Deployment
+            - task: SSH@0
+              displayName: Verify Deployment
+              inputs:
+                sshEndpoint: 'vm-myapp-dev1'
+                runOptions: 'inline'
+                inline: |
+                  set -e
+                  sudo nginx -t
+                  sudo systemctl is-active --quiet nginx
+                  curl -f http://localhost/
+                  echo "Deployment Successful"
+                failOnStdErr: false
+                readyTimeout: '20000'
+
+              
+
+      
+
+
+          
+
+
+

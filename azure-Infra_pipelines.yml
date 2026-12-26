@@ -1,0 +1,137 @@
+﻿trigger : none
+
+pool: New Self Hosted Agent
+parameters : 
+  - name: environment
+    displayName: Select Environment
+    type: string
+    default: myapp-dev
+    values: [myapp-dev, myapp-prod, myapp-qa]
+
+stages:
+# 
+# Stage I : terraform Plan Stage
+# 
+  - stage: terraforminitandplan
+    displayName: terraforminitplan
+    jobs:
+      - job: terraforminitplan
+        displayName: terraform init & plan
+        steps:
+          - checkout: self
+            clean: true
+          - task: TerraformTask@5
+            displayName: terraform init
+            inputs:
+              provider: 'azurerm'
+              command: 'init'
+              workingDirectory: '$(System.DefaultWorkingDirectory)/environment/${{ parameters.environment }}'
+              backendServiceArm: 'Awaniahcom'
+              backendAzureRmStorageAccountName: 'sttfstateawanish01'
+              backendAzureRmContainerName: 'tfstate'
+              backendAzureRmKey: '${{ parameters.environment }}.tfstate'
+          - task: TerraformTask@5
+            displayName: terraform validate
+            inputs:
+              provider: 'azurerm'
+              command: 'validate'
+              workingDirectory: '$(System.DefaultWorkingDirectory)/environment/${{ parameters.environment }}'
+          - task: TerraformTask@5
+            displayName: terraform plan
+            inputs:
+              provider: 'azurerm'
+              command: 'plan'
+              workingDirectory: '$(System.DefaultWorkingDirectory)/environment/${{ parameters.environment }}'
+              environmentServiceNameAzureRM: 'Awaniahcom'
+# 
+# Stage II : Security Scan Stage
+#
+
+  - stage: securitychecks
+    displayName: Security Checks
+    jobs:
+      - job: securitychecks
+        displayName: Run Security Checks
+        steps :
+        - task: PowerShell@2
+          displayName: TFlint Scan
+          inputs:
+            targetType: 'inline'
+            script: |
+              $cfg = "$(System.DefaultWorkingDirectory)\.tflint.hcl"
+                            & C:\tools\tflint.exe --init --config="$cfg"
+                            & C:\tools\tflint.exe --recursive --config="$cfg" --format=compact --force |
+                              ForEach-Object {
+                                if ($_ -match ':\d+:\d+:') { "##vso[task.logissue type=warning]$_" } else { $_ }
+                              }
+                            exit $LASTEXITCODE
+        - task: PowerShell@2
+          displayName: tfvars scan
+          inputs:
+            targetType: 'inline'
+            script: |
+              & C:\tools\tfsec.exe environment\myapp-dev --tfvars-file environment\myapp-dev\terraform.tfvars --soft-fail --no-colour
+                            exit $LASTEXITCODE
+              displayName: tfsec Scan
+              workingDirectory: $(System.DefaultWorkingDirectory)
+
+        - task: PowerShell@2
+          displayName: gitleaks scan
+          inputs:
+            targetType: 'inline'
+            script: |
+              $report = "$(Agent.TempDirectory)\gitleaks.json"
+                            & C:\tools\gitleaks.exe git . --redact --exit-code 0 --report-format json --report-path $report
+                            $code = $LASTEXITCODE
+              
+                            if ($code -eq 0) {
+                                foreach ($leak in (Get-Content $report -Raw | ConvertFrom-Json)) {
+                                    Write-Host "##vso[task.logissue type=warning]$($leak.RuleID): $($leak.File):$($leak.StartLine)"
+                                }
+                            }
+                            exit $code
+              workingDirectory: $(System.DefaultWorkingDirectory)
+# 
+# Stage 3 : Manual & terraform Apply Stage
+# 
+  - stage: apply
+    dependsOn:
+      - terraforminitandplan
+      - securitychecks
+    jobs:
+      - job: approval
+        displayName: Manual Approval & Apply
+        pool: server
+        timeoutInMinutes: 1440
+        steps:
+        - task: ManualValidation@1
+          displayName: Manual Approval
+          inputs:
+            notifyUsers: ''
+            approvers: 'awanishsingh2991@b18g34.online'
+            instructions: 'Plan aur security scan check karo, kuch warning aiya hai'
+    
+      - job: terraform_apply
+        displayName: terraform Apply
+        dependsOn: approval
+        steps:        
+        - task: TerraformTask@5
+          displayName: terraform init
+          inputs:
+            provider: 'azurerm'
+            command: 'init'
+            workingDirectory: '$(System.DefaultWorkingDirectory)/environment/${{ parameters.environment }}'
+            backendServiceArm: 'Awaniahcom'
+            backendAzureRmStorageAccountName: 'sttfstateawanish01'
+            backendAzureRmContainerName: 'tfstate'
+            backendAzureRmKey: '${{ parameters.environment }}.tfstate'
+        - task: TerraformTask@5
+          displayName: terraform apply
+          inputs:
+            provider: 'azurerm'
+            command: 'custom'
+            workingDirectory: '$(System.DefaultWorkingDirectory)/environment/${{ parameters.environment }}'
+            commandOptions: '-auto-approve'
+            outputTo: 'console'
+            customCommand: 'apply'
+            environmentServiceNameAzureRM: 'Awaniahcom'
