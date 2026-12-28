@@ -100,18 +100,56 @@ terraform plan
 
 ### Infrastructure Pipeline (`azure-Infra_pipelines.yml`)
 
-Manual trigger (`trigger: none`) with an environment parameter (`myapp-dev`, `myapp-qa`, `myapp-prod`):
+Manual trigger (`trigger: none`) with an environment parameter (`myapp-dev`, `myapp-qa`, `myapp-prod`). Runs on the `New Self Hosted Agent` pool.
 
-1. **Terraform Init & Plan** — Runs `init`, `validate`, and `plan` for the selected environment.
-2. **Security Checks** — Runs `tflint`, `tfsec`, and `gitleaks` scans and surfaces findings as pipeline warnings.
-3. **Manual Approval & Apply** — Waits for manual validation before executing `terraform apply -auto-approve`.
+#### Stage 1: Terraform Init & Plan (`terraforminitandplan`)
+
+| Step | Command / Task | What Happens |
+|------|----------------|--------------|
+| Checkout | `checkout: self` (`clean: true`) | Pulls a clean copy of the repository onto the agent. |
+| Init | `terraform init` (`TerraformTask@5`) | Downloads the `azurerm` provider and modules, and connects to the remote Azure Storage backend (`sttfstateawanish01` / `tfstate` / `<env>.tfstate`). |
+| Validate | `terraform validate` (`TerraformTask@5`) | Checks Terraform syntax, variable references, and module configuration locally without changing cloud resources. |
+| Plan | `terraform plan` (`TerraformTask@5`) | Compares local code with remote state and prints the exact resources that will be created, modified, or destroyed. |
+
+#### Stage 2: Security Checks (`securitychecks`)
+
+| Step | Command | What Happens |
+|------|---------|--------------|
+| TFLint Scan | `tflint.exe --init --config=".tflint.hcl"` & `tflint.exe --recursive --config=".tflint.hcl" --format=compact --force` | Lints all Terraform files for best practices, deprecations, and provider-specific issues; logs findings as Azure DevOps warnings. |
+| tfsec Scan | `tfsec.exe environment\myapp-dev --tfvars-file environment\myapp-dev\terraform.tfvars --soft-fail --no-colour` | Scans Terraform code and `terraform.tfvars` for security misconfigurations (e.g., open NSG rules, weak defaults) without failing the pipeline (`--soft-fail`). |
+| Gitleaks Scan | `gitleaks.exe git . --redact --exit-code 0 --report-format json --report-path gitleaks.json` | Scans Git history for accidentally committed secrets/credentials, writes a redacted JSON report, and logs any findings as pipeline warnings. |
+
+#### Stage 3: Manual Approval & Apply (`apply`)
+
+| Step | Command / Task | What Happens |
+|------|----------------|--------------|
+| Manual Approval | `ManualValidation@1` | Pauses the pipeline (up to 24 hours) so an approver can review the Terraform plan and security scan warnings before proceeding. |
+| Init | `terraform init` (`TerraformTask@5`) | Re-initializes the selected environment and reconnects to the remote backend for the apply job. |
+| Apply | `terraform apply -auto-approve` (`TerraformTask@5`) | Provisions or updates the Azure infrastructure automatically without an interactive confirmation prompt. |
+
+---
 
 ### Deployment Pipeline (`azure-Deployment_pipelines.yml`)
 
-Manual trigger (`trigger: none`):
+Manual trigger (`trigger: none`). Runs on the `New Self Hosted Agent` pool.
 
-1. **Build Stage** — Installs Node.js `22.x`, runs `npm install` and `npm run build` inside `nextops-dashboard/`, and publishes the `dist/` output as the `drop` artifact.
-2. **Deploy Stage** — Downloads the artifact, installs Nginx on the target VM (`vm-myapp-dev1`) over SSH, deploys files to `/var/www/html`, validates the Nginx config, and verifies `http://localhost/`.
+#### Stage 1: Build Stage (`Build`)
+
+| Step | Command / Task | What Happens |
+|------|----------------|--------------|
+| Install Node.js | `UseNode@1` (`version: 22.x`) | Ensures Node.js `22.x` and npm are available on the build agent. |
+| Install Dependencies | `npm install` (in `nextops-dashboard/`) | Reads `package.json` / `package-lock.json` and installs all frontend packages into `nextops-dashboard/node_modules/`. |
+| Build App | `npm run build` (runs `tsc -b && vite build`) | Type-checks TypeScript code and bundles React/CSS/assets into optimized static files inside the **`nextops-dashboard/dist/`** folder. |
+| Publish Artifacts | `PublishBuildArtifacts@1` (`ArtifactName: drop`) | Uploads the `nextops-dashboard/dist/` folder to Azure Pipelines as a build artifact named **`drop`** so the deploy stage can reuse it. |
+
+#### Stage 2: Deploy Stage (`publishartifacts`)
+
+| Step | Command / Task | What Happens |
+|------|----------------|--------------|
+| Download Artifacts | `DownloadPipelineArtifact@2` (`artifactName: drop`) | Downloads the `drop` artifact (built `dist/` files) into `$(Pipeline.Workspace)/drop`. |
+| Install Nginx | `sudo apt-get update && sudo apt-get install -y nginx && sudo chown -R vm-myapp-dev1:vm-myapp-dev1 /var/www/html` (via SSH) | Updates packages on the target VM (`vm-myapp-dev1`), installs Nginx, and sets ownership of the web root `/var/www/html` so the SSH user can copy files there. |
+| Copy Artifacts | `CopyFilesOverSSH@0` (`cleanTargetFolder: true`) | Clears old files from `/var/www/html` and copies the new built static files from `drop` to the VM. |
+| Verify Deployment | `sudo nginx -t && sudo systemctl is-active --quiet nginx && curl -f http://localhost/` (via SSH) | Validates Nginx syntax, confirms the Nginx service is running, and performs a local HTTP check to verify the dashboard is being served. |
 
 ## Contributing
 
