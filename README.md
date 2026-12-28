@@ -98,6 +98,22 @@ terraform plan
 
 ## CI/CD Pipelines
 
+### YAML Pipeline Concepts Used
+
+Both pipelines are written in Azure DevOps YAML using the following key configuration blocks:
+
+| YAML Key | Value / Example | Purpose |
+|----------|-----------------|---------|
+| `trigger` | `none` | Disables automatic CI triggers so pipelines are run manually when needed. |
+| `pool` | `New Self Hosted Agent` | Runs build, Terraform, and deployment jobs on the custom self-hosted agent pool (`pool: server` is used for the agentless manual approval step). |
+| `parameters` | `name: environment`, `type: string`, `default: myapp-dev`, `values: [myapp-dev, myapp-qa, myapp-prod]` | Lets the user pick the target environment at run time; referenced using `${{ parameters.environment }}` in working directories and state keys. |
+| `stages` / `jobs` | `terraforminitandplan`, `securitychecks`, `apply`, `Build`, `publishartifacts` | Splits the pipeline into logical phases and units of execution. |
+| `dependsOn` | `dependsOn: [terraforminitandplan, securitychecks]` | Controls execution order so `apply` runs only after plan and security checks finish, and `publishartifacts` runs only after `Build`. |
+| `deployment` / `strategy` | `DeploytoDevStage` (`environment: myapp-dev`, `runOnce.deploy`) | Tracks deployment history against the Azure DevOps `myapp-dev` environment and executes the deploy steps once per run. |
+| `timeoutInMinutes` | `1440` (24 hours) | Sets how long the `approval` job waits for manual sign-off before timing out. |
+| Built-in Variables | `$(System.DefaultWorkingDirectory)`, `$(Agent.TempDirectory)`, `$(Pipeline.Workspace)` | Point to the checked-out repo path, temporary folder (for `gitleaks.json`), and downloaded artifact directory. |
+| Service Connections | `Awaniahcom` (Azure RM), `vm-myapp-dev1` (SSH) | Store credentials securely in Azure DevOps for Terraform backend/apply and SSH deployment tasks. |
+
 ### Infrastructure Pipeline (`azure-Infra_pipelines.yml`)
 
 Manual trigger (`trigger: none`) with an environment parameter (`myapp-dev`, `myapp-qa`, `myapp-prod`). Runs on the `New Self Hosted Agent` pool.
