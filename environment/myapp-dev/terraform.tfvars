@@ -59,16 +59,11 @@ nsg = {
     location            = "eastus"
     rgn                 = "rg-myapp-dev"
     sec_name1          = "AllowSSH"
-    priority            = 100
-    dest_port_range     = "22"
-  }
-  nsg2= {
-    nsg_name            = "nsg-myapp-dev"
-    location            = "eastus"
-    rgn                 = "rg-myapp-dev"
-    sec_name1          = "AllowHTTP"
-    priority            = "110"
-    dest_port_range     = "80"
+    priority1           = 100
+    dest_port_range1    = "22"
+    sec_name2          = "AllowHTTP"
+    priority2           = 110
+    dest_port_range2     = "80"
   }
 }
 associates = {
